@@ -1,0 +1,18 @@
+.git
+.gitignore
+*.zip
+*.tar
+*.gz
+*.md
+.gitattributes
+
+# Never bake business data into the image (schema-only empty.sqlite stays)
+*.sqlite
+!empty.sqlite
+data/
+*.sqlite-wal
+*.sqlite-shm
+*.sqlite-journal
+*.db
+*.sqlite3
+project-vol/

@@ -1,0 +1,15 @@
+*.tar
+*.zip
+__pycache__/
+.DS_Store
+
+*.sqlite
+!empty.sqlite
+data/
+*.sqlite-wal
+*.sqlite-shm
+*.sqlite-journal
+*.db
+*.sqlite3
+project-vol/
+TESTING.zh-CN.md
