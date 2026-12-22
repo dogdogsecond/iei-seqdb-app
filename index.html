@@ -1,0 +1,696 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>IEI SeqDB · internal sequencing sample database</title>
+  <meta name="description" content="Internal IEI and related disease WES/WGS sample database: a single SQLite v4 file covering patients/families, samples, sequencing runs, variants/evidence, HPO phenotypes, file paths, dual search, editing / soft delete / audit trail and a QC dashboard.">
+  <meta name="robots" content="noindex, nofollow">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%2307101f'/%3E%3Cellipse cx='16' cy='8' rx='8' ry='3' fill='none' stroke='%2338e0c8' stroke-width='1.8'/%3E%3Cpath d='M8 8v16c0 1.7 3.6 3 8 3s8-1.3 8-3V8M8 16c0 1.7 3.6 3 8 3s8-1.3 8-3' fill='none' stroke='%235b8cff' stroke-width='1.8'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="styles.css">
+  <link rel="stylesheet" href="review-center.css">
+</head>
+<body>
+  <!-- Top navigation: brand, section links and database status -->
+  <header class="topbar">
+    <div class="container topbar-inner">
+      <a class="brand" href="#overview" aria-label="Back to overview">
+        <span class="brand-text">IEI SeqDB<em>Local SQLite sample database</em></span>
+      </a>
+      <nav class="nav" aria-label="Main navigation">
+        <a href="#overview">Overview</a>
+        <a href="#samples">Samples</a>
+        <a href="#genes">Genes</a>
+        <a href="#summary">Summary</a>
+        <a href="#files">Sequencing files</a>
+      </nav>
+      <div class="sync-chip" title="Database status">
+        <span id="dbChipText">SQLite · loading</span>
+      </div>
+    </div>
+  </header>
+
+  <div class="container">
+    <div class="empty-banner" id="emptyBanner" hidden>
+      <strong>Database not loaded.</strong>
+      Upload <code>iei.sqlite</code> to the project persistent volume (<code>project-vol/</code>),
+      mount it at <code>/data</code>, then reload this page. Empty-shell mode is shown below.
+    </div>
+  </div>
+
+  <main>
+    <!-- Hero: dual search entry points (gene / sample) plus quick year filters -->
+    <section class="hero" id="overview">
+      <div class="container">
+
+        <div class="search-grid">
+          <div class="search-card">
+            <label class="search-label" for="geneSearch">Search samples by gene</label>
+            <div class="search-box">
+              <input id="geneSearch" type="search" list="geneOptions" placeholder="Enter a gene symbol, e.g. LRBA, ATM, BTK" autocomplete="off" aria-label="Search samples by gene">
+              <button class="search-btn" type="button" id="geneSearchBtn">Search</button>
+            </div>
+          </div>
+
+          <div class="search-card">
+            <label class="search-label" for="sampleSearch">Search by sample</label>
+            <div class="search-box">
+              <input id="sampleSearch" type="search" placeholder="Search Our ID, sample name or BGI ID" autocomplete="off" aria-label="Search by sample">
+              <button class="search-btn" type="button" id="sampleSearchBtn">Search</button>
+            </div>
+          </div>
+        </div>
+        <datalist id="geneOptions"></datalist>
+        <datalist id="dxOptions"></datalist>
+        <datalist id="clinicianOptions"></datalist>
+
+        <div class="quick-row">
+          <span class="quick-label">Quick search</span>
+          <button class="chip" data-gene="LRBA">LRBA</button>
+          <button class="chip" data-gene="ATM">ATM</button>
+          <button class="chip" data-gene="BTK">BTK</button>
+          <button class="chip" data-dx="CVID">CVID</button>
+          <button class="chip" data-status="unsolved">Unsolved</button>
+          <button class="chip" data-year="2024">2024</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- Overview: core count cards for samples, genes, diagnoses and files -->
+    <section class="container stats-section" aria-label="Overview">
+      <div class="stats-grid">
+        <article class="stat-card">
+          <span class="stat-value" id="statSamples">0</span>
+        </article>
+        <article class="stat-card">
+          <span class="stat-value" id="statGenes">0</span>
+          <span class="stat-label">Candidate gene symbols</span>
+        </article>
+        <article class="stat-card">
+          <span class="stat-value" id="statDx">0</span>
+          <span class="stat-label">Diagnoses</span>
+        </article>
+        <article class="stat-card">
+          <span class="stat-value" id="statPublished">0</span>
+          <span class="stat-label">Published samples</span>
+        </article>
+        <article class="stat-card">
+          <span class="stat-value" id="statFiles">0</span>
+          <span class="stat-label">Sequencing files</span>
+        </article>
+        <article class="stat-card">
+          <span class="stat-value" id="statBytes">—</span>
+          <span class="stat-label">Total data</span>
+        </article>
+      </div>
+    </section>
+
+    <!-- Samples: multi dimensional filters on the left, table and paging on the right -->
+    <section class="container browser-section" id="samples">
+      <div class="section-head">
+        <div>
+          <h2>Samples</h2>
+        </div>
+        <div class="head-actions">
+          <button class="btn primary" type="button" id="addSampleBtnTop">+ Add sample</button>
+        </div>
+      </div>
+
+      <div class="browser">
+        <aside class="filters" aria-label="Sample filters">
+          <div class="filter-group">
+            <h3><label for="projectFilter">Project</label></h3>
+            <div class="select-wrap">
+              <select id="projectFilter"><option value="all">All projects</option></select>
+            </div>
+          </div>
+          <div class="filter-group">
+            <h3><label for="methodFilter">Method</label></h3>
+            <div class="select-wrap">
+              <select id="methodFilter"><option value="all">All methods</option></select>
+            </div>
+          </div>
+          <div class="filter-group">
+            <h3><label for="specimenFilter">Sample type</label></h3>
+            <div class="select-wrap">
+              <select id="specimenFilter"><option value="all">All types</option></select>
+            </div>
+          </div>
+          <div class="filter-group">
+            <h3><label for="dxFilter">Diagnoses</label></h3>
+            <div class="select-wrap">
+              <select id="dxFilter"><option value="all">All diagnoses</option></select>
+            </div>
+          </div>
+          <div class="filter-group">
+            <h3><label for="yearFilter">Year</label></h3>
+            <div class="select-wrap">
+              <select id="yearFilter"><option value="all">All years</option></select>
+            </div>
+          </div>
+          <div class="filter-group">
+            <h3><label for="statusFilter">Resolution</label></h3>
+            <div class="select-wrap">
+              <select id="statusFilter">
+                <option value="all">All statuses</option>
+                <option value="solved">Candidate genes found</option>
+                <option value="unsolved">Unsolved</option>
+                <option value="confirmed">Sanger / functional positive</option>
+                <option value="published">Published</option>
+              </select>
+            </div>
+          </div>
+          <div class="filter-group">
+            <h3><label for="gapFilter">Data gaps</label></h3>
+            <div class="select-wrap">
+              <select id="gapFilter">
+                <option value="all">All samples</option>
+                <option value="noDx">No diagnosis</option>
+                <option value="noClinician">No clinician</option>
+                <option value="noRawPath">No raw path</option>
+                <option value="noStorePath">No store path</option>
+                <option value="noPrimary">No primary candidate gene</option>
+                <option value="noFiles">No linked file</option>
+              </select>
+            </div>
+          </div>
+          <button class="reset-btn" id="resetFilters" type="button">
+            Reset all filters
+          </button>
+        </aside>
+
+        <div class="results">
+          <div class="results-toolbar">
+            <div class="result-summary">
+              <p class="result-count">Total <b id="resultCount">0</b>  samples</p>
+              <div class="active-filters" id="activeFilters" hidden></div>
+            </div>
+            <div class="toolbar-actions">
+              <button class="btn subtle" type="button" id="batchToggle">Batch edit</button>
+              <button class="btn subtle" type="button" id="copyFilterLink">Copy filter link</button>
+              <button class="btn subtle" type="button" id="exportCsvBtn">Export current results CSV</button>
+              <label class="sort-select">
+                <span>Sort</span>
+                <select id="sortSelect">
+                  <option value="year-desc">Year: newest first</option>
+                  <option value="year-asc">Year: oldest first</option>
+                  <option value="id-asc">Sample ID: A–Z</option>
+                  <option value="id-desc">Sample ID: Z–A</option>
+                  <option value="gene-asc">Candidate gene: A–Z</option>
+                </select>
+              </label>
+            </div>
+          </div>
+
+          <div class="batch-bar" id="batchBar" hidden>
+            <span>selected <b id="batchCount">0</b>  rows</span>
+            <button class="btn" type="button" id="batchSelectPage">Select page</button>
+            <button class="btn" type="button" id="batchSelectAll">Select all results</button>
+            <button class="btn" type="button" id="batchClear">Clear</button>
+            <button class="btn primary" type="button" id="batchEditBtn" disabled>Fields to set</button>
+          </div>
+
+          <div class="table-wrap">
+            <table class="data-table source-table">
+              <thead>
+                <tr>
+                  <th class="batch-col"><input type="checkbox" id="batchAll" aria-label="Select page"></th>
+                  <th>Exome runs / Genome runs</th>
+                  <th>Our ID</th>
+                  <th>Sample ID/Name</th>
+                  <th>BGI ID</th>
+                  <th>WES or WGS</th>
+                  <th>Sequening time (year)</th>
+                  <th>Successful sequecning</th>
+                  <th>IEI diagnosis / diagnosis</th>
+                  <th>Pedigree</th>
+                  <th>Raw Files and original analysis location</th>
+                  <th>Last analysis year / Analysis time (year)</th>
+                  <th>Stored Files location / Analysis file name and location</th>
+                  <th>Top candidate gene</th>
+                  <th>Top candidate mutation (hom, het or hemi)</th>
+                  <th>If confirmed by sanger</th>
+                  <th>If confirmed by functional study</th>
+                  <th>Other candidates</th>
+                  <th>Clinician in charge / Researcher in charge</th>
+                  <th>If published</th>
+                  <th>Pubmed ID</th>
+                  <th>Other comments</th>
+                </tr>
+              </thead>
+              <tbody id="tableBody"></tbody>
+            </table>
+            <div class="empty-state" id="emptyState" hidden>
+              <p>No matching samples</p>
+              <span>Try a different keyword, gene or filter</span>
+            </div>
+          </div>
+
+          <nav class="pagination" id="pagination" aria-label="Sample pages"></nav>
+        </div>
+      </div>
+    </section>
+
+    <!-- Genes: samples aggregated by candidate gene, with paging -->
+    <section class="container gene-section" id="genes">
+      <div class="section-head">
+        <div>
+          <h2>Genes</h2>
+        </div>
+      </div>
+
+      <div class="gene-toolbar">
+        <div class="search-box compact">
+          <input id="geneViewSearch" type="search" placeholder="Filter by gene symbol or diagnosis" autocomplete="off" aria-label="Filter genes">
+        </div>
+        <label class="sort-select">
+          <span>Sort</span>
+          <select id="geneSort">
+            <option value="count-desc">Sample count: high to low</option>
+            <option value="primary-desc">Primary candidates: high to low</option>
+            <option value="gene-asc">Gene symbol: A–Z</option>
+          </select>
+        </label>
+      </div>
+
+      <div class="gene-grid" id="geneGrid"></div>
+      <div class="pagination" id="genePagination" aria-label="Gene pages"></div>
+    </section>
+
+    <!-- Summary: separate summary tabs for clinicians, diagnoses and patients/families -->
+    <section class="container summary-section" id="summary">
+      <div class="section-head">
+        <div>
+          <h2>Clinicians, diagnoses and patients</h2>
+        </div>
+      </div>
+
+      <div class="summary-toolbar">
+        <div class="tabs" role="tablist" aria-label="Summary views">
+          <button class="tab active" type="button" data-tab="clinicians" role="tab" aria-selected="true">Clinician</button>
+          <button class="tab" type="button" data-tab="diagnoses" role="tab" aria-selected="false">Diagnoses</button>
+          <button class="tab" type="button" data-tab="patients" role="tab" aria-selected="false">Patients</button>
+          <button class="tab" type="button" data-tab="families" role="tab" aria-selected="false">Family</button>
+          <button class="tab" type="button" data-tab="variants" role="tab" aria-selected="false">Variant</button>
+        </div>
+        <div class="search-box compact">
+          <input id="summarySearch" type="search" placeholder="Search clinician, diagnosis or patient" autocomplete="off" aria-label="Search summary table">
+        </div>
+      </div>
+
+      <div class="summary-panel" id="summaryPanel"></div>
+    </section>
+
+    <!-- Files: FASTQ/BAM/BAI/VCF path index with type filters -->
+    <section class="container file-section" id="files">
+      <div class="section-head">
+        <div>
+          <h2>Sequencing file index</h2>
+        </div>
+      </div>
+
+      <div class="file-stats" id="fileStats"></div>
+
+      <div class="file-browser">
+        <div class="file-toolbar">
+          <div class="search-box compact">
+              <input id="fileSearch" type="search" placeholder="Filter by file name or storage path" autocomplete="off" aria-label="Filter sequencing files" disabled>
+          </div>
+          <label class="sort-select">
+            <span>Type</span>
+            <select id="fileTypeFilter" disabled>
+              <option value="all">All types</option>
+              <option value="FASTQ">FASTQ</option>
+              <option value="BAM">BAM</option>
+              <option value="BAI">BAI</option>
+              <option value="VCF">VCF</option>
+            </select>
+          </label>
+          <span class="file-count" id="fileCount">Loading file index…</span>
+        </div>
+
+        <div class="table-wrap file-table-wrap" id="fileTableWrap">
+          <div class="file-loading" id="fileLoading">
+            <span class="spinner" aria-hidden="true"></span>
+            <p>Reading the file index from SQLite on first open (18,218 records)…</p>
+          </div>
+          <table class="data-table file-table" id="fileTable" hidden>
+            <thead>
+              <tr>
+                <th>File name</th>
+                <th>Type</th>
+                <th class="num">Size</th>
+                <th>Store path</th>
+                <th></th>
+              </tr>
+            </thead>
+            <tbody id="fileBody"></tbody>
+          </table>
+        </div>
+        <nav class="pagination" id="filePagination" aria-label="File pages" hidden></nav>
+      </div>
+    </section>
+
+    <!-- Distribution: project mix, sequencing year, top genes and top diagnoses -->
+    <section class="container analytics" id="analytics" hidden>
+      <div class="section-head">
+        <div>
+          <h2>Distribution</h2>
+        </div>
+        <p class="section-note">Computed over all merged samples; unaffected by current filters</p>
+      </div>
+      <div class="chart-grid">
+        <article class="chart-card">
+          <header><h3>Projects</h3><span class="chart-tag">4 projects</span></header>
+          <div class="chart-body" id="projectChart"></div>
+        </article>
+        <article class="chart-card">
+          <header><h3>Year</h3><span class="chart-tag">2012 – 2025</span></header>
+          <div class="chart-body" id="yearChart"></div>
+        </article>
+        <article class="chart-card">
+          <header><h3>Top 10 candidate genes</h3><span class="chart-tag">By samples involved</span></header>
+          <div class="chart-body" id="geneChart"></div>
+        </article>
+        <article class="chart-card">
+          <header><h3>Top 10 diagnoses</h3><span class="chart-tag">By sample count</span></header>
+          <div class="chart-body" id="dxChart"></div>
+        </article>
+      </div>
+    </section>
+
+    <!-- Review: read-only lists for human triage; original data is never modified -->
+    <section class="container review-section" id="review" hidden>
+      <div class="section-head">
+        <div>
+          <h2>Data review center</h2>
+        </div>
+        <p class="section-note">All of this is read-only guidance, not an automated decision. Raw diagnoses, patients and file links are never modified.</p>
+      </div>
+      <div id="reviewCenter"></div>
+    </section>
+
+    <!-- Database: SQL console, export, import, backup and audit entry points -->
+    <section class="container database-section" id="database" hidden>
+      <div class="section-head">
+        <div>
+          <h2>Database and data management</h2>
+        </div>
+        <p class="section-note">Single-file SQLite · persisted locally in your browser · import and export</p>
+      </div>
+
+      <div class="db-grid">
+        <article class="db-card">
+          <h3>Database</h3>
+          <p class="db-status" id="dbStatus">Reading database…</p>
+          <p class="db-version-line">App version <b id="appVersion">—</b> · v4.6 security and data-trust hardening</p>
+          <div class="db-stats" id="dbStats"></div>
+          <div class="db-actions">
+            <button class="btn primary" type="button" id="addSampleBtn">+ Add sample</button>
+            <button class="btn" type="button" id="downloadDbBtn">Download .sqlite</button>
+            <button class="btn" type="button" id="importDbBtn">Import .sqlite</button>
+            <button class="btn" type="button" id="recycleBtn">Recycle bin <b id="recycleCount">0</b></button>
+            <button class="btn" type="button" id="auditLogBtn">Audit log</button>
+            <button class="btn" type="button" id="snapshotBtn">Restore points <b id="snapshotCount">0</b></button>
+            <button class="btn" type="button" id="restoreSnapshotBtn">Restore latest point</button>
+            <button class="btn" type="button" id="exportCsvBtnDb">Export filtered CSV</button>
+            <button class="btn" type="button" id="maskToggle">Masking</button>
+            <button class="btn danger" type="button" id="resetDbBtn">Reset database</button>
+            <input type="file" id="importDbInput" accept=".sqlite,.db" hidden>
+          </div>
+          <p class="db-note">New and edited records are written to the SQLite database persisted in this browser's IndexedDB. Nothing is uploaded to a server. To use another device or share with a colleague, download the .sqlite file and import it there; importing replaces that browser's database.</p>
+        </article>
+
+        <article class="db-card">
+          <h3>Data quality</h3>
+          <div class="quality-list" id="qualityPanel"></div>
+        </article>
+
+        <article class="db-card">
+          <h3>Schema</h3>
+          <ul class="schema-list">
+            <li><code>patients</code><span>Patients: sex, birth year, family</span></li>
+            <li><code>samples</code><span>Samples: ID, project, method, type, status</span></li>
+            <li><code>sequencing_runs</code><span>Sequencing runs: platform, library, date, status</span></li>
+            <li><code>variants</code><span>Variants: HGVS, coordinates, transcript, ClinVar/rsID</span></li>
+            <li><code>sample_variants</code><span>Sample–variant: zygosity, validation, classification</span></li>
+            <li><code>sample_hpo</code><span>HPO phenotype links</span></li>
+            <li><code>clinicians</code><span>Clinicians</span></li>
+            <li><code>diagnoses</code><span>Diagnosis categories plus raw-text mapping</span></li>
+            <li><code>files</code><span>Sequencing files: type, size, storage path</span></li>
+            <li><code>audit_log</code><span>Audit trail for add / edit / delete / import / export</span></li>
+          </ul>
+          <p class="db-schema-note">Query OK <code>v_samples</code>、<code>v_patient_summary</code>、<code>v_variant_summary</code>、<code>v_gene_summary</code>、<code>v_clinician_summary</code>、<code>v_diagnosis_summary</code> join the views.</p>
+        </article>
+
+        <article class="db-card">
+          <h3>Privacy and recent activity</h3>
+          <p>The four worksheets are aligned field by field into the sample master table; clinicians, diagnoses and sequencing files become separate tables joined by foreign keys. Deletes are soft and restorable from the recycle bin.</p>
+          <p class="db-warning">For internal research use only. The database holds patient-related records; do not circulate it, share screenshots, or upload it to public services. Turning on Masking hides sample names, BGI IDs and storage paths.</p>
+          <h4 class="audit-title">Recent activity</h4>
+          <div class="audit-list" id="auditRecent"></div>
+        </article>
+      </div>
+    </section>
+  </main>
+
+  <!-- Footer: internal data usage notice -->
+  <footer class="footer" hidden>
+    <div class="container footer-inner">
+      <div class="footer-brand">
+        <span>IEI SeqDB · internal sequencing sample database</span>
+      </div>
+      <p>Internal research data · local SQLite · do not redistribute</p>
+    </div>
+  </footer>
+
+  <!-- Boot overlay: shown while SQLite/WASM loads, with retry on failure -->
+  <div class="boot" id="bootState">
+    <div class="boot-card">
+      <span class="spinner" aria-hidden="true"></span>
+      <h2>Loading SQLite database</h2>
+      <p>Loading database…</p>
+      <div class="boot-error" id="bootError" hidden>
+        <p id="bootErrorText"></p>
+        <button class="btn" type="button" id="bootRetry">Reload</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Detail drawer: full fields and linked records for one sample -->
+  <div class="drawer-overlay" id="drawerOverlay" hidden></div>
+  <aside class="drawer" id="drawer" aria-hidden="true" aria-label="Details" role="dialog" aria-modal="true">
+    <div class="drawer-inner" id="drawerContent"></div>
+  </aside>
+
+  <div class="modal-overlay" id="sampleModalOverlay" hidden>
+    <div class="modal" role="dialog" aria-modal="true" aria-labelledby="sampleModalTitle">
+      <div class="modal-head">
+        <div>
+          <h2 id="sampleModalTitle">Add sample</h2>
+        </div>
+        <button class="icon-btn" type="button" id="sampleModalClose" aria-label="Close add sample">
+          ×
+        </button>
+      </div>
+
+      <form id="sampleForm" novalidate>
+        <div class="form-grid">
+          <label class="field"><span>Project *</span><select id="fProject" required></select></label>
+          <label class="field"><span>Sample ID (Our ID) *</span><input id="fOurId" type="text" required placeholder="e.g. EX9001"></label>
+          <!-- Patient/family: one patient can link several samples; leave blank to auto-generate a PT- ID -->
+          <label class="field"><span>Patient ID</span><input id="fPatientId" type="text" placeholder="Leave blank to auto-generate, e.g. PT-001"></label>
+          <label class="field"><span>Family ID</span><input id="fFamilyId" type="text" placeholder="Optional, e.g. FAM-001"></label>
+          <label class="field"><span>Sex</span>
+            <select id="fSex"><option value="Unknown">Unknown</option><option value="Female">Female</option><option value="Male">Male</option><option value="Other">Other</option></select>
+          </label>
+          <label class="field"><span>Birth year</span><input id="fBirthYear" type="number" min="1900" max="2100" placeholder="Optional"></label>
+          <label class="field"><span>Sample name</span><input id="fName" type="text" placeholder="Sample alias"></label>
+          <label class="field"><span>BGI ID</span><input id="fBgi" type="text" placeholder="Optional"></label>
+          <label class="field"><span>Method</span>
+            <select id="fMethod">
+              <option>WES</option><option>WGS</option><option>TGS</option><option>TGS-WES</option>
+            </select>
+          </label>
+          <!-- Actual sample type; kept separate from the sequencing method above -->
+          <label class="field"><span>Sample type</span>
+            <select id="fSpecimen">
+              <option value="Unknown">Unknown</option>
+              <option value="Blood">Peripheral blood</option>
+              <option value="Saliva">Saliva</option>
+              <option value="Tissue">Tissue</option>
+              <option value="Cell line">Cell line</option>
+              <option value="Bone marrow">Bone marrow</option>
+              <option value="Other">Other</option>
+            </select>
+          </label>
+          <label class="field"><span>Year</span><input id="fYear" type="number" min="2000" max="2100" placeholder="2026"></label>
+          <label class="field"><span>Successful sequecning</span>
+            <select id="fSuccess"><option value="Yes">Success</option><option value="No">Failed</option></select>
+          </label>
+          <label class="field"><span>Family</span><input id="fPedigree" type="text" placeholder="Proband / Father / Mother"></label>
+          <label class="field"><span>Diagnosis (as recorded)</span><input id="fDxRaw" type="text" list="dxOptions" placeholder="e.g. CVID"></label>
+          <label class="field"><span>Diagnoses</span><input id="fDxGroup" type="text" list="dxOptions" placeholder="Merged category"></label>
+          <label class="field"><span>Clinician</span><input id="fClinician" type="text" list="clinicianOptions" placeholder="Select or type a name"></label>
+          <label class="field"><span>Analysis year</span><input id="fAnalysisYear" type="number" min="2000" max="2100"></label>
+          <label class="field"><span>Primary candidate genes</span><input id="fGene" type="text" list="geneOptions" placeholder="e.g. LRBA"></label>
+          <label class="field"><span>Candidate variant (summary)</span><input id="fMutation" type="text" placeholder="e.g. Hom p.R182X"></label>
+          <!-- Structured variants: optional; at least HGVS or coordinates help later ClinVar/gnomAD work -->
+          <details class="form-details wide">
+            <summary>Structured variant info (optional; HGVS / coordinates / ClinVar recommended)</summary>
+            <div class="form-grid">
+              <label class="field"><span>HGVS c.</span><input id="fHgvsC" type="text" placeholder="c.1234C>T"></label>
+              <label class="field"><span>HGVS p.</span><input id="fHgvsP" type="text" placeholder="p.R412X"></label>
+              <label class="field"><span>Transcript</span><input id="fTranscript" type="text" placeholder="NM_..."></label>
+              <label class="field"><span>Genome build</span>
+                <select id="fGenomeBuild"><option value="">Unknown</option><option>GRCh37</option><option>GRCh38</option></select>
+              </label>
+              <label class="field"><span>Chromosome</span><input id="fChrom" type="text" placeholder="chr1 / 1"></label>
+              <label class="field"><span>Location</span><input id="fPos" type="number" min="1" placeholder="123456"></label>
+              <label class="field"><span>Ref</span><input id="fRef" type="text" placeholder="A"></label>
+              <label class="field"><span>Alt</span><input id="fAlt" type="text" placeholder="G"></label>
+              <label class="field"><span>ClinVar ID</span><input id="fClinvar" type="text" placeholder="123456"></label>
+              <label class="field"><span>rsID</span><input id="fRsid" type="text" placeholder="rs123456"></label>
+              <label class="field"><span>Zygosity</span>
+                <select id="fZygosity"><option value="">Not recorded</option><option>Hom</option><option>Het</option><option>Hemi</option><option>Compound het</option></select>
+              </label>
+              <label class="field"><span>Category</span>
+                <select id="fVariantClass"><option value="">Not recorded</option><option>Pathogenic</option><option>Likely pathogenic</option><option>VUS</option><option>Likely benign</option><option>Benign</option></select>
+              </label>
+            </div>
+          </details>
+          <label class="field"><span>Sanger validation</span>
+            <select id="fSanger"><option value="">Not recorded</option><option>Yes</option><option>No</option></select>
+          </label>
+          <label class="field"><span>Functional</span>
+            <select id="fFunctional"><option value="">Not recorded</option><option>Yes</option><option>No</option></select>
+          </label>
+          <label class="field"><span>Publication status</span>
+            <select id="fPublished">
+              <option value="">Unpublished</option>
+              <option value="Yes">Published</option>
+              <option value="Submitted">Submitted</option>
+              <option value="Manuscript prepared">In preparation</option>
+            </select>
+          </label>
+          <label class="field"><span>PubMed ID</span><input id="fPubmed" type="text" placeholder="Separate multiple values with commas"></label>
+          <label class="field wide"><span>Other candidate genes</span><input id="fOther" type="text" placeholder="Separate multiple genes with commas"></label>
+          <!-- HPO phenotypes: comma separated; accepts HP:0002719 or term names -->
+          <label class="field wide"><span>HPO phenotypes</span><textarea id="fHpo" rows="2" placeholder="Comma-separated, e.g. HP:0002719, HP:0004313; term names alone also work"></textarea></label>
+          <label class="field wide"><span>Raw data location</span><input id="fRawPath" type="text" placeholder="/demo/path"></label>
+          <label class="field wide"><span>Storage</span><input id="fStorePath" type="text" placeholder="/demo/path"></label>
+          <label class="field wide"><span>Notes</span><textarea id="fComments" rows="2" placeholder="Optional"></textarea></label>
+        </div>
+        <p class="form-error" id="formError" hidden></p>
+        <div class="form-actions">
+          <span class="form-hint">Saved into this browser's SQLite database</span>
+          <button type="button" class="btn" id="sampleCancel">Cancel</button>
+          <button type="submit" class="btn primary" id="sampleSubmitBtn">Save sample</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <div class="modal-overlay" id="recycleModalOverlay" hidden>
+    <div class="modal modal-narrow" role="dialog" aria-modal="true" aria-labelledby="recycleTitle">
+      <div class="modal-head">
+        <div>
+          <h2 id="recycleTitle">Recycle bin</h2>
+        </div>
+        <button class="icon-btn" type="button" id="recycleClose" aria-label="Close recycle bin">
+          ×
+        </button>
+      </div>
+      <p class="modal-note">Soft-deleted samples drop out of statistics, search and summaries; restoring brings them straight back.</p>
+      <div class="recycle-list" id="recycleList"></div>
+    </div>
+  </div>
+
+  <!-- Batch edit: only fields you fill in are updated, blanks stay untouched -->
+  <div class="modal-overlay" id="batchModalOverlay" hidden>
+    <div class="modal modal-narrow" role="dialog" aria-modal="true" aria-labelledby="batchModalTitle">
+      <div class="modal-head">
+        <div>
+          <h2 id="batchModalTitle">Batch edit</h2>
+        </div>
+        <button class="icon-btn" type="button" id="batchModalClose" aria-label="Close batch edit">×</button>
+      </div>
+      <p class="modal-note">Selected <b id="batchModalCount">0</b>  samples; fill in only the fields to change, leave the rest blank.</p>
+      <form id="batchForm" novalidate>
+        <div class="form-grid">
+          <label class="field"><span>Diagnoses</span><input id="bDx" type="text" list="dxOptions" placeholder="e.g. CVID"></label>
+          <label class="field"><span>Clinician</span><input id="bClinician" type="text" list="clinicianOptions" placeholder="Select or type a name"></label>
+          <label class="field"><span>Family ID</span><input id="bFamily" type="text" placeholder="e.g. FAM-001"></label>
+          <label class="field"><span>Raw path</span><input id="bRawPath" type="text" placeholder="/demo/path"></label>
+          <label class="field wide"><span>Store path</span><input id="bStorePath" type="text" placeholder="/demo/path"></label>
+        </div>
+        <p class="form-error" id="batchError" hidden></p>
+        <div class="form-actions">
+          <span class="form-hint">Applied changes go to the audit log</span>
+          <button type="button" class="btn" id="batchCancel">Cancel</button>
+          <button type="submit" class="btn primary" id="batchApply">Apply to selected samples</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Audit log: view and export every recorded operation -->
+  <div class="modal-overlay" id="auditModalOverlay" hidden>
+    <div class="modal" role="dialog" aria-modal="true" aria-labelledby="auditModalTitle">
+      <div class="modal-head">
+        <div>
+          <h2 id="auditModalTitle">Audit log</h2>
+        </div>
+        <button class="icon-btn" type="button" id="auditModalClose" aria-label="Close audit log">×</button>
+      </div>
+      <div class="file-toolbar" style="border:0;padding:0 0 10px">
+        <label class="sort-select">
+          <span>Action</span>
+          <select id="auditActionFilter">
+            <option value="all">All actions</option>
+            <option value="create">New</option>
+            <option value="update">Edit</option>
+            <option value="delete">Delete</option>
+            <option value="restore">Restore</option>
+            <option value="import">Import</option>
+            <option value="reset">Reset</option>
+            <option value="export">Export</option>
+          </select>
+        </label>
+        <span class="file-count" id="auditCount">0 rows</span>
+        <button class="btn" type="button" id="exportAuditBtn">Export audit CSV</button>
+      </div>
+      <div class="table-wrap" style="max-height:60vh;overflow:auto">
+        <table class="data-table">
+          <thead><tr><th>Time</th><th>Action</th><th>Object</th><th>Object ID</th><th>Actor</th></tr></thead>
+          <tbody id="auditBody"></tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+
+  <!-- Restore points: created automatically before destructive actions, can be restored manually -->
+  <div class="modal-overlay" id="snapshotModalOverlay" hidden>
+    <div class="modal modal-narrow" role="dialog" aria-modal="true" aria-labelledby="snapshotModalTitle">
+      <div class="modal-head">
+        <div>
+          <h2 id="snapshotModalTitle">Restore points</h2>
+        </div>
+        <button class="icon-btn" type="button" id="snapshotModalClose" aria-label="Close restore points">×</button>
+      </div>
+      <p class="modal-note">A restore point is created automatically before delete, batch edit, import or reset, with up to 5 kept. Restoring replaces this browser's database.</p>
+      <div class="recycle-list" id="snapshotList"></div>
+    </div>
+  </div>
+
+  <div class="toast" id="toast" hidden></div>
+
+  <noscript>
+    <p style="padding:24px;color:#1a1a1a;background:#fff">JavaScript must be enabled to browse this sample database.</p>
+  </noscript>
+
+  <script src="sql-wasm.js"></script>
+  <script src="review-center.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>
